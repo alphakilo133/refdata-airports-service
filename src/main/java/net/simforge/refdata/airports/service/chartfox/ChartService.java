@@ -6,10 +6,13 @@ import lombok.Value;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
+import org.apache.pdfbox.pdmodel.font.PDFont;
 import org.apache.pdfbox.rendering.ImageType;
 import org.apache.pdfbox.rendering.PDFRenderer;
-import org.apache.pdfbox.text.PDFTextStripper;
-import org.apache.pdfbox.text.TextPosition;
+import org.apache.pdfbox.rendering.PageDrawer;
+import org.apache.pdfbox.rendering.PageDrawerParameters;
+import org.apache.pdfbox.util.Matrix;
+import org.apache.pdfbox.util.Vector;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -53,6 +56,14 @@ public class ChartService {
     private static final int MAX_HEIGHT_PX = 5000;
     private static final int RENDERING = 2; // a new number when the images are made differently: the old ones are made anew
     private static final int LETTERS_TO_TURN = 50;
+
+    // Java 8 smooths the edges with an old rasterizer, 10 times slower than Marlin on a chart with terrain (thousands of
+    // small fills). To be set before the first drawing; a Java without Marlin keeps its own one (the log tells which).
+    static {
+        if (System.getProperty("sun.java2d.renderer") == null) {
+            System.setProperty("sun.java2d.renderer", "sun.java2d.marlin.MarlinRenderingEngine");
+        }
+    }
 
     private final ChartsConfig config;
     private final Http http;
@@ -282,10 +293,12 @@ public class ChartService {
                 final float width = rotated ? page.getCropBox().getHeight() : page.getCropBox().getWidth();
                 final float height = rotated ? page.getCropBox().getWidth() : page.getCropBox().getHeight();
                 final float scale = Math.min(WIDTH_PX / width, MAX_HEIGHT_PX / height);
-                final BufferedImage image = new PDFRenderer(document).renderImage(0, scale, ImageType.RGB);
+                final DirectionsRenderer renderer = new DirectionsRenderer(document);
+                final BufferedImage image = renderer.renderImage(0, scale, ImageType.RGB);
                 final long rendered = System.currentTimeMillis();
-                logger.info("Chart {}: rendered {}x{} in {} ms; checking the orientation", id, image.getWidth(), image.getHeight(), rendered - downloaded);
-                final int turn = turnOf(document);
+                logger.info("Chart {}: rendered {}x{} in {} ms (Java {}, {})", id, image.getWidth(), image.getHeight(), rendered - downloaded,
+                        System.getProperty("java.version"), rasterizer());
+                final int turn = renderer.turn(page.getRotation());
                 final BufferedImage result = turned(image, turn);
                 final long checked = System.currentTimeMillis();
                 logger.info("Chart {}: turn {} in {} ms; saving the PNG", id, turn, checked - rendered);
@@ -301,44 +314,58 @@ public class ChartService {
         }
     }
 
+    private static String rasterizer() {
+        try {
+            return Class.forName("sun.java2d.pipe.RenderingEngine").getMethod("getInstance").invoke(null).getClass().getSimpleName();
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            return "unknown rasterizer";
+        }
+    }
+
     /**
      * Some charts are drawn sideways on their page, with nothing in the file saying so. Their text tells it: when most letters
-     * of the first page, as it is rendered, are turned the same way, the image is turned back. A scanned chart has no letters
-     * and stays as it is.
-     *
-     * @return how far to turn the image clockwise: 0, 90, 180 or 270 degrees
+     * of the page, as it is rendered, are turned the same way, the image is turned back. A scanned chart has no letters and
+     * stays as it is. The letters are counted while the page is drawn.
      */
-    private static int turnOf(final PDDocument document) {
-        final int rotation = document.getPage(0).getRotation(); // the renderer has already applied it
-        final int[] letters = new int[4];                        // by the direction of the text on the rendered page, quarter turns
-        final int[] all = new int[1];
-        try {
-            final PDFTextStripper stripper = new PDFTextStripper() {
+    private static class DirectionsRenderer extends PDFRenderer {
+        private final int[] letters = new int[4]; // by the direction of the text on the page, quarter turns counterclockwise
+        private int all;
+
+        DirectionsRenderer(final PDDocument document) {
+            super(document);
+        }
+
+        @Override
+        protected PageDrawer createPageDrawer(final PageDrawerParameters parameters) throws IOException {
+            return new PageDrawer(parameters) {
                 @Override
-                protected void processTextPosition(final TextPosition text) {
-                    if (!text.getUnicode().trim().isEmpty()) {
-                        final int direction = Math.floorMod(Math.round(text.getDir()) - rotation, 360);
-                        if (direction % 90 == 0) {
-                            letters[direction / 90]++;
+                protected void showGlyph(final Matrix matrix, final PDFont font, final int code, final Vector displacement) throws IOException {
+                    final String letter = font.toUnicode(code);
+                    if (letter == null || !letter.trim().isEmpty()) {
+                        final double direction = Math.toDegrees(Math.atan2(matrix.getShearY(), matrix.getScaleX()));
+                        final long quarter = Math.round(direction / 90);
+                        if (Math.abs(direction - quarter * 90) < 1) {
+                            letters[(int) Math.floorMod(quarter, 4L)]++;
                         }
-                        all[0]++;
+                        all++;
                     }
-                    super.processTextPosition(text);
+                    super.showGlyph(matrix, font, code, displacement);
                 }
             };
-            stripper.setStartPage(1);
-            stripper.setEndPage(1);
-            stripper.getText(document);
-        } catch (IOException | RuntimeException e) {
-            logger.warn("Unable to read the text of a chart: {}", e.toString());
+        }
+
+        /**
+         * @param rotation the rotation of the page, the renderer has already applied it
+         * @return how far to turn the image clockwise: 0, 90, 180 or 270 degrees
+         */
+        int turn(final int rotation) {
+            for (int quarter = 0; quarter < 4; quarter++) {
+                if (letters[quarter] >= LETTERS_TO_TURN && letters[quarter] * 2 > all) {
+                    return Math.floorMod(quarter * 90 - rotation, 360);
+                }
+            }
             return 0;
         }
-        for (int quarter = 1; quarter < 4; quarter++) {
-            if (letters[quarter] >= LETTERS_TO_TURN && letters[quarter] * 2 > all[0]) {
-                return quarter * 90;
-            }
-        }
-        return 0;
     }
 
     private static BufferedImage turned(final BufferedImage image, final int degrees) {
