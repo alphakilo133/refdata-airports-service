@@ -15,6 +15,6 @@ public class ChartFoxController {
 
     @GetMapping("/ping")
     public String ping() {
-        return "chartfox stub 2026-12-12";
+        return "chartfox stub 2026-12-12 #2";
     }
 }
