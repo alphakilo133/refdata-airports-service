@@ -8,6 +8,8 @@ import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.rendering.ImageType;
 import org.apache.pdfbox.rendering.PDFRenderer;
+import org.apache.pdfbox.text.PDFTextStripper;
+import org.apache.pdfbox.text.TextPosition;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -17,6 +19,7 @@ import org.springframework.web.util.HtmlUtils;
 import javax.imageio.ImageIO;
 import javax.imageio.ImageReader;
 import javax.imageio.stream.ImageInputStream;
+import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
 import java.io.File;
 import java.io.IOException;
@@ -48,6 +51,8 @@ public class ChartService {
     private static final int MAX_PAGES_OF_LIST = 10;
     private static final int WIDTH_PX = 1600;
     private static final int MAX_HEIGHT_PX = 5000;
+    private static final int RENDERING = 2; // a new number when the images are made differently: the old ones are made anew
+    private static final int LETTERS_TO_TURN = 50;
 
     private final ChartsConfig config;
     private final Http http;
@@ -168,7 +173,7 @@ public class ChartService {
                 json.path("name").asText(),
                 url != null ? url.replace(" ", "%20") : null,
                 json.path("requires_preauth").asBoolean(false),
-                hash(url + "|" + json.path("updated_at").asText()),
+                hash(RENDERING + "|" + url + "|" + json.path("updated_at").asText()),
                 copyright != null ? HtmlUtils.htmlUnescape(copyright) : null);
     }
 
@@ -270,7 +275,7 @@ public class ChartService {
                 final float height = rotated ? page.getCropBox().getWidth() : page.getCropBox().getHeight();
                 final float scale = Math.min(WIDTH_PX / width, MAX_HEIGHT_PX / height);
                 final BufferedImage image = new PDFRenderer(document).renderImage(0, scale, ImageType.RGB);
-                ImageIO.write(image, "png", temporary);
+                ImageIO.write(turned(image, turnOf(document)), "png", temporary);
             }
             Files.move(temporary.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING);
             deleteOtherVersions(id, file);
@@ -279,6 +284,62 @@ public class ChartService {
             logger.warn("Chart {} from {} failed: {}", id, detail.getUrl(), e.toString());
             throw ChartException.sourceFailed("The chart could not be taken from its publisher");
         }
+    }
+
+    /**
+     * Some charts are drawn sideways on their page, with nothing in the file saying so. Their text tells it: when most letters
+     * of the first page, as it is rendered, are turned the same way, the image is turned back. A scanned chart has no letters
+     * and stays as it is.
+     *
+     * @return how far to turn the image clockwise: 0, 90, 180 or 270 degrees
+     */
+    private static int turnOf(final PDDocument document) {
+        final int rotation = document.getPage(0).getRotation(); // the renderer has already applied it
+        final int[] letters = new int[4];                        // by the direction of the text on the rendered page, quarter turns
+        final int[] all = new int[1];
+        try {
+            final PDFTextStripper stripper = new PDFTextStripper() {
+                @Override
+                protected void processTextPosition(final TextPosition text) {
+                    if (!text.getUnicode().trim().isEmpty()) {
+                        final int direction = Math.floorMod(Math.round(text.getDir()) - rotation, 360);
+                        if (direction % 90 == 0) {
+                            letters[direction / 90]++;
+                        }
+                        all[0]++;
+                    }
+                    super.processTextPosition(text);
+                }
+            };
+            stripper.setStartPage(1);
+            stripper.setEndPage(1);
+            stripper.getText(document);
+        } catch (IOException | RuntimeException e) {
+            logger.warn("Unable to read the text of a chart: {}", e.toString());
+            return 0;
+        }
+        for (int quarter = 1; quarter < 4; quarter++) {
+            if (letters[quarter] >= LETTERS_TO_TURN && letters[quarter] * 2 > all[0]) {
+                return quarter * 90;
+            }
+        }
+        return 0;
+    }
+
+    private static BufferedImage turned(final BufferedImage image, final int degrees) {
+        if (degrees == 0) {
+            return image;
+        }
+        final int width = image.getWidth();
+        final int height = image.getHeight();
+        final boolean sideways = degrees != 180;
+        final BufferedImage result = new BufferedImage(sideways ? height : width, sideways ? width : height, BufferedImage.TYPE_INT_RGB);
+        final Graphics2D graphics = result.createGraphics();
+        graphics.translate(degrees == 270 ? 0 : result.getWidth(), degrees == 90 ? 0 : result.getHeight());
+        graphics.rotate(Math.toRadians(degrees));
+        graphics.drawImage(image, 0, 0, null);
+        graphics.dispose();
+        return result;
     }
 
     private static void deleteOtherVersions(final String id, final File current) {

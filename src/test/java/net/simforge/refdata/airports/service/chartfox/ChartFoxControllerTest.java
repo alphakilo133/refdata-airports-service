@@ -3,7 +3,11 @@ package net.simforge.refdata.airports.service.chartfox;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
+import org.apache.pdfbox.pdmodel.PDPageContentStream;
 import org.apache.pdfbox.pdmodel.common.PDRectangle;
+import org.apache.pdfbox.pdmodel.font.PDType1Font;
+import org.apache.pdfbox.pdmodel.font.Standard14Fonts;
+import org.apache.pdfbox.util.Matrix;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -104,6 +108,36 @@ class ChartFoxControllerTest {
         mvc.perform(from("10.0.0.3", path)).andExpect(status().isOk()).andExpect(content().contentType("image/png"));
         mvc.perform(from("10.0.0.3", path + "x")).andExpect(status().isUnauthorized());
         assertTrue(new File(folder, "EINN/7a94b498-fcd8-4f17-80dd-a748c69c0795.json").isFile());
+    }
+
+    @Test
+    void sidewaysTextTurnsTheImage() throws Exception {
+        final String detail = DETAIL.replace("publisher.test/a b.pdf", "publisher.test/side.pdf");
+        when(http.get(contains("api.chartfox.org/v2/charts/"), eq("token"), anyInt())).thenReturn(ok(detail.getBytes(StandardCharsets.UTF_8)));
+        when(http.get(eq("https://publisher.test/side.pdf"), isNull(), anyInt())).thenReturn(ok(sidewaysPdf()));
+
+        // a portrait page with its text from the bottom to the top: the image is a landscape one
+        mvc.perform(from("10.0.0.6", "/chartfox/v1/chart?icao=EINN&id=11111111-2222-3333-4444-555555555555").header("Authorization", "Bearer key"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.width").value(2400))
+                .andExpect(jsonPath("$.height").value(1600));
+    }
+
+    private static byte[] sidewaysPdf() throws IOException {
+        try (PDDocument document = new PDDocument()) {
+            final PDPage page = new PDPage(new PDRectangle(400, 600));
+            document.addPage(page);
+            try (PDPageContentStream content = new PDPageContentStream(document, page)) {
+                content.beginText();
+                content.setFont(new PDType1Font(Standard14Fonts.FontName.HELVETICA), 12);
+                content.setTextMatrix(Matrix.getRotateInstance(Math.PI / 2, 200, 50));
+                content.showText("AERODROME CHART AERODROME CHART AERODROME CHART AERODROME CHART");
+                content.endText();
+            }
+            final ByteArrayOutputStream out = new ByteArrayOutputStream();
+            document.save(out);
+            return out.toByteArray();
+        }
     }
 
     @Test
