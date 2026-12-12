@@ -1,5 +1,7 @@
 package net.simforge.refdata.airports.service.chartfox;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpStatus;
@@ -17,6 +19,7 @@ import java.io.IOException;
  */
 @Configuration
 public class ChartsWebConfig implements WebMvcConfigurer {
+    private static final Logger logger = LoggerFactory.getLogger(ChartsWebConfig.class);
     private final RateLimiter rateLimiter;
 
     @Autowired
@@ -36,6 +39,7 @@ public class ChartsWebConfig implements WebMvcConfigurer {
                 if (wait == 0) {
                     return true;
                 }
+                logger.info("Answer: 429 to {}, the limit of the address is reached", request.getRequestURI());
                 response.setStatus(HttpStatus.TOO_MANY_REQUESTS.value());
                 response.setHeader("Retry-After", String.valueOf(wait));
                 response.setContentType("application/json");

@@ -1,5 +1,7 @@
 package net.simforge.refdata.airports.service.chartfox;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
@@ -28,6 +30,7 @@ import java.util.regex.Pattern;
 @RequestMapping("/chartfox/v1")
 @CrossOrigin(exposedHeaders = "Retry-After")
 public class ChartFoxController {
+    private static final Logger logger = LoggerFactory.getLogger(ChartFoxController.class);
     private static final Pattern ICAO = Pattern.compile("[A-Z0-9]{4}");
     private static final Pattern ID = Pattern.compile("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
     private static final Pattern VERSION = Pattern.compile("[0-9a-f]{16}");
@@ -52,9 +55,13 @@ public class ChartFoxController {
                                       @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) final String authorization) {
         authorize(authorization);
         final String code = code(icao);
+        final long started = System.currentTimeMillis();
+        logger.info("Request: charts of {}", code);
+        final List<ChartDto> charts = chartService.list(code);
+        logger.info("Answer: {} charts of {} in {} ms", charts.size(), code, System.currentTimeMillis() - started);
         final Map<String, Object> result = new LinkedHashMap<>();
         result.put("icao", code);
-        result.put("charts", chartService.list(code));
+        result.put("charts", charts);
         return result;
     }
 
@@ -67,7 +74,10 @@ public class ChartFoxController {
         if (!ID.matcher(id).matches()) {
             throw ChartException.badRequest("Not a chart id");
         }
+        final long started = System.currentTimeMillis();
+        logger.info("Request: chart {} of {}", id, code);
         final ChartService.Image image = chartService.image(code, id);
+        logger.info("Answer: chart {} of {}, {}x{} in {} ms", id, code, image.getWidth(), image.getHeight(), System.currentTimeMillis() - started);
         final long expires = System.currentTimeMillis() / 1000 + IMAGE_ADDRESS_SECONDS;
 
         final Map<String, Object> result = new LinkedHashMap<>();
@@ -104,6 +114,7 @@ public class ChartFoxController {
         if (!file.isFile()) {
             throw ChartException.notFound("No such image, ask for the chart again");
         }
+        logger.info("Request: image of chart {} of {}, {} bytes from the disk", id, icao, file.length());
         return ResponseEntity.ok()
                 .contentType(MediaType.IMAGE_PNG)
                 .cacheControl(CacheControl.maxAge(IMAGE_ADDRESS_SECONDS, TimeUnit.SECONDS).cachePrivate())
@@ -112,6 +123,7 @@ public class ChartFoxController {
 
     @ExceptionHandler(ChartException.class)
     public ResponseEntity<Map<String, String>> error(final ChartException e) {
+        logger.info("Answer: {} {}: {}", e.getStatus().value(), e.getCode(), e.getMessage());
         final Map<String, String> body = new LinkedHashMap<>();
         body.put("error", e.getCode());
         body.put("message", e.getMessage());

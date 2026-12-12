@@ -189,12 +189,16 @@ public class ChartService {
         if (kept != null) {
             return kept;
         }
+        final long queued = System.currentTimeMillis();
         return chartFoxQueue.run(file.getPath(), () -> {
             final JsonNode savedMeanwhile = fresh(file);
             if (savedMeanwhile != null) {
                 return savedMeanwhile;
             }
+            final long started = System.currentTimeMillis();
+            logger.info("ChartFox: asking {} (waited {} ms in the queue)", url, started - queued);
             byte[] body = chartFox(url);
+            logger.info("ChartFox: {} in {} ms", body != null ? body.length + " bytes" : "404", System.currentTimeMillis() - started);
             if (body == null) {
                 if (notFound == null) {
                     return null;
@@ -261,7 +265,11 @@ public class ChartService {
 
     private void render(final String id, final Detail detail, final File file) {
         try {
+            final long started = System.currentTimeMillis();
+            logger.info("Chart {}: downloading the PDF {}", id, detail.getUrl());
             final Http.Response response = http.get(detail.getUrl(), null, MAX_PDF_BYTES);
+            final long downloaded = System.currentTimeMillis();
+            logger.info("Chart {}: downloaded, status {}, {} bytes in {} ms; rendering", id, response.status, response.body.length, downloaded - started);
             if (response.status != 200) {
                 throw new IOException("The publisher answered " + response.status);
             }
@@ -275,11 +283,18 @@ public class ChartService {
                 final float height = rotated ? page.getCropBox().getWidth() : page.getCropBox().getHeight();
                 final float scale = Math.min(WIDTH_PX / width, MAX_HEIGHT_PX / height);
                 final BufferedImage image = new PDFRenderer(document).renderImage(0, scale, ImageType.RGB);
-                ImageIO.write(turned(image, turnOf(document)), "png", temporary);
+                final long rendered = System.currentTimeMillis();
+                logger.info("Chart {}: rendered {}x{} in {} ms; checking the orientation", id, image.getWidth(), image.getHeight(), rendered - downloaded);
+                final int turn = turnOf(document);
+                final BufferedImage result = turned(image, turn);
+                final long checked = System.currentTimeMillis();
+                logger.info("Chart {}: turn {} in {} ms; saving the PNG", id, turn, checked - rendered);
+                ImageIO.write(result, "png", temporary);
+                logger.info("Chart {}: PNG saved, {} bytes in {} ms", id, temporary.length(), System.currentTimeMillis() - checked);
             }
             Files.move(temporary.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING);
             deleteOtherVersions(id, file);
-            logger.info("Chart {} rendered, {} bytes", id, file.length());
+            logger.info("Chart {}: ready in {} ms", id, System.currentTimeMillis() - started);
         } catch (IOException | RuntimeException e) {
             logger.warn("Chart {} from {} failed: {}", id, detail.getUrl(), e.toString());
             throw ChartException.sourceFailed("The chart could not be taken from its publisher");
