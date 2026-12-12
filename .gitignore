@@ -26,3 +26,6 @@ hs_err_pid*
 
 **/application.properties
 **/keystore.p12
+
+# the simforge libraries are part of the repo (build.gradle)
+!libs/**/*.jar

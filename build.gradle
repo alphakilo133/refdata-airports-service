@@ -12,15 +12,28 @@ targetCompatibility = '1.8'
 
 repositories {
     mavenCentral()
-    mavenLocal()
+    // the simforge libraries live in the repo (maven layout with poms, so transitive dependencies resolve)
     maven {
-        url 'https://mymavenrepo.com/repo/9k6aQjU4o2RPUv5zfolv/' // simforge repo read url
+        url uri('libs')
+    }
+}
+
+// the poms of the libraries ask for RELEASE of each other: pin them to the versions in libs/
+def simforgeVersions = [
+        'simforge-commons': '1.2.0',
+        'refdata-airports': '3.1.4',
+]
+configurations.all {
+    resolutionStrategy.eachDependency { details ->
+        if (details.requested.group == 'net.simforge' && simforgeVersions.containsKey(details.requested.name)) {
+            details.useVersion simforgeVersions[details.requested.name]
+        }
     }
 }
 
 dependencies {
-    implementation 'net.simforge:simforge-commons:latest.release'
-    implementation 'net.simforge:refdata-airports:latest.release'
+    implementation 'net.simforge:simforge-commons:1.2.0'
+    implementation 'net.simforge:refdata-airports:3.1.4'
 
     implementation 'org.projectlombok:lombok'
     annotationProcessor 'org.projectlombok:lombok'
