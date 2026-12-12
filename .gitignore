@@ -29,3 +29,6 @@ hs_err_pid*
 
 # the simforge libraries are part of the repo (build.gradle)
 !libs/**/*.jar
+
+.gradle/**
+build/**
