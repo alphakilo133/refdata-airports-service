@@ -98,8 +98,8 @@ class ChartFoxControllerTest {
 
         final String json = mvc.perform(from("10.0.0.3", "/chartfox/v1/chart?icao=einn&id=7a94b498-fcd8-4f17-80dd-a748c69c0795").header("Authorization", "Bearer key"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.width").value(1600))
-                .andExpect(jsonPath("$.height").value(2400))
+                .andExpect(jsonPath("$.width").value(2000))
+                .andExpect(jsonPath("$.height").value(3000))
                 .andExpect(jsonPath("$.copyright").value("© Publisher"))
                 .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
 
@@ -119,8 +119,8 @@ class ChartFoxControllerTest {
         // a portrait page with its text from the bottom to the top: the image is a landscape one
         mvc.perform(from("10.0.0.6", "/chartfox/v1/chart?icao=EINN&id=11111111-2222-3333-4444-555555555555").header("Authorization", "Bearer key"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.width").value(2400))
-                .andExpect(jsonPath("$.height").value(1600));
+                .andExpect(jsonPath("$.width").value(3000))
+                .andExpect(jsonPath("$.height").value(2000));
     }
 
     private static byte[] sidewaysPdf() throws IOException {

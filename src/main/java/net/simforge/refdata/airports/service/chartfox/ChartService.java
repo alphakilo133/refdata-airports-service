@@ -52,18 +52,10 @@ public class ChartService {
     private static final int MAX_JSON_BYTES = 5 * 1024 * 1024;
     private static final int MAX_PDF_BYTES = 10 * 1024 * 1024;
     private static final int MAX_PAGES_OF_LIST = 10;
-    private static final int WIDTH_PX = 1600;
+    private static final int WIDTH_PX = 2000;
     private static final int MAX_HEIGHT_PX = 5000;
-    private static final int RENDERING = 2; // a new number when the images are made differently: the old ones are made anew
+    private static final int RENDERING = 3; // a new number when the images are made differently: the old ones are made anew
     private static final int LETTERS_TO_TURN = 50;
-
-    // Java 8 smooths the edges with an old rasterizer, 10 times slower than Marlin on a chart with terrain (thousands of
-    // small fills). To be set before the first drawing; a Java without Marlin keeps its own one (the log tells which).
-    static {
-        if (System.getProperty("sun.java2d.renderer") == null) {
-            System.setProperty("sun.java2d.renderer", "sun.java2d.marlin.MarlinRenderingEngine");
-        }
-    }
 
     private final ChartsConfig config;
     private final Http http;
@@ -296,8 +288,7 @@ public class ChartService {
                 final DirectionsRenderer renderer = new DirectionsRenderer(document);
                 final BufferedImage image = renderer.renderImage(0, scale, ImageType.RGB);
                 final long rendered = System.currentTimeMillis();
-                logger.info("Chart {}: rendered {}x{} in {} ms (Java {}, {})", id, image.getWidth(), image.getHeight(), rendered - downloaded,
-                        System.getProperty("java.version"), rasterizer());
+                logger.info("Chart {}: rendered {}x{} in {} ms", id, image.getWidth(), image.getHeight(), rendered - downloaded);
                 final int turn = renderer.turn(page.getRotation());
                 final BufferedImage result = turned(image, turn);
                 final long checked = System.currentTimeMillis();
@@ -311,14 +302,6 @@ public class ChartService {
         } catch (IOException | RuntimeException e) {
             logger.warn("Chart {} from {} failed: {}", id, detail.getUrl(), e.toString());
             throw ChartException.sourceFailed("The chart could not be taken from its publisher");
-        }
-    }
-
-    private static String rasterizer() {
-        try {
-            return Class.forName("sun.java2d.pipe.RenderingEngine").getMethod("getInstance").invoke(null).getClass().getSimpleName();
-        } catch (ReflectiveOperationException | RuntimeException e) {
-            return "unknown rasterizer";
         }
     }
 
